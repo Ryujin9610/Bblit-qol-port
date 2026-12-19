@@ -6,6 +6,7 @@
 #include "cfg.h"
 #include "misc.h"
 #include "scancodes.h"
+#include "dbg.h"
 
 
 // DirectInput data formats
@@ -53,6 +54,272 @@
 
 // whether keyboard input uses DirectInput (or Windows messages)
 #define kbdUsesDInput (*(BOOL *)0x9ca9c4)
+
+
+// XInput definitions are kept local so this DLL can load whichever XInput
+// runtime is available without adding a link-time dependency on one version.
+typedef struct
+{
+    WORD wButtons;
+    BYTE bLeftTrigger;
+    BYTE bRightTrigger;
+    SHORT sThumbLX;
+    SHORT sThumbLY;
+    SHORT sThumbRX;
+    SHORT sThumbRY;
+} XINPUT_GAMEPAD_BUGS;
+
+typedef struct
+{
+    DWORD dwPacketNumber;
+    XINPUT_GAMEPAD_BUGS Gamepad;
+} XINPUT_STATE_BUGS;
+
+typedef DWORD (WINAPI *XINPUT_GET_STATE_BUGS)(DWORD userIndex, XINPUT_STATE_BUGS *state);
+
+#define XINPUT_DPAD_UP       0x0001
+#define XINPUT_DPAD_DOWN     0x0002
+#define XINPUT_DPAD_LEFT     0x0004
+#define XINPUT_DPAD_RIGHT    0x0008
+#define XINPUT_START          0x0010
+#define XINPUT_BACK           0x0020
+#define XINPUT_LEFT_THUMB     0x0040
+#define XINPUT_RIGHT_THUMB    0x0080
+#define XINPUT_LEFT_SHOULDER  0x0100
+#define XINPUT_RIGHT_SHOULDER 0x0200
+#define XINPUT_A               0x1000
+#define XINPUT_B               0x2000
+#define XINPUT_X               0x4000
+#define XINPUT_Y               0x8000
+
+static HMODULE xinputModule;
+static XINPUT_GET_STATE_BUGS xinputGetState;
+static BOOL xinputLoadAttempted;
+static int xinputUserIndex = -1;
+static unsigned int xinputProbeFrame;
+static BOOL xinputStartWasDown;
+static BOOL xinputStartMenuMode;
+static BOOL xinputReadLast;
+static char controllerLogPath[MAX_PATH];
+
+
+static void initializeControllerLog(void)
+{
+    HMODULE module = GetModuleHandleA("BugsDecomp.dll");
+    if (!module)
+        return;
+
+    DWORD length = GetModuleFileNameA(module, controllerLogPath, ARRAYSIZE(controllerLogPath));
+    if (length == 0 || length >= ARRAYSIZE(controllerLogPath))
+    {
+        controllerLogPath[0] = '\0';
+        return;
+    }
+
+    char *lastSeparator = strrchr(controllerLogPath, '\\');
+    if (lastSeparator)
+        lastSeparator[1] = '\0';
+    else
+        controllerLogPath[0] = '\0';
+
+    if (strcat_s(controllerLogPath, ARRAYSIZE(controllerLogPath), "Controller.log") != 0)
+        controllerLogPath[0] = '\0';
+}
+
+
+static void writeControllerLog(const char *fmt, ...)
+{
+    char message[512];
+    va_list args;
+    va_start(args, fmt);
+    vsprintf_s(message, sizeof(message), fmt, args);
+    va_end(args);
+
+    Dbg("%s\n", message);
+    if (controllerLogPath[0])
+    {
+        FILE *file;
+        if (fopen_s(&file, controllerLogPath, "a") == 0 && file)
+        {
+            fprintf(file, "%s\n", message);
+            fclose(file);
+        }
+    }
+}
+
+
+static BOOL initializeXInput(void)
+{
+    static const char *const dllNames[] = {
+        "xinput1_4.dll",
+        "xinput1_3.dll",
+        "xinput9_1_0.dll",
+    };
+
+    if (xinputLoadAttempted)
+        return xinputGetState != NULL;
+
+    xinputLoadAttempted = TRUE;
+    initializeControllerLog();
+    writeControllerLog("XInput: looking for an available runtime");
+
+    for (int i = 0; i < ARRAYSIZE(dllNames); i++)
+    {
+        HMODULE module = LoadLibraryA(dllNames[i]);
+        if (!module)
+            continue;
+
+        XINPUT_GET_STATE_BUGS getState =
+            (XINPUT_GET_STATE_BUGS)GetProcAddress(module, "XInputGetState");
+        if (getState)
+        {
+            xinputModule = module;
+            xinputGetState = getState;
+            writeControllerLog("XInput: loaded %s", dllNames[i]);
+            return TRUE;
+        }
+
+        FreeLibrary(module);
+    }
+
+    writeControllerLog("XInput: runtime unavailable; DirectInput remains enabled");
+    return FALSE;
+}
+
+
+static BOOL readXInputState(XINPUT_STATE_BUGS *state)
+{
+    if (!initializeXInput())
+        return FALSE;
+
+    if (xinputUserIndex >= 0)
+    {
+        if (xinputGetState((DWORD)xinputUserIndex, state) == ERROR_SUCCESS)
+            return TRUE;
+
+        writeControllerLog("XInput: controller %d disconnected", xinputUserIndex);
+        xinputUserIndex = -1;
+        xinputStartWasDown = FALSE;
+        xinputStartMenuMode = FALSE;
+    }
+
+    // Scan all four XInput user slots at startup and every 30 input polls
+    // after that, so a controller plugged in during play is picked up too.
+    if (xinputProbeFrame++ % 30 != 0)
+        return FALSE;
+
+    for (int userIndex = 0; userIndex < 4; userIndex++)
+    {
+        if (xinputGetState((DWORD)userIndex, state) == ERROR_SUCCESS)
+        {
+            xinputUserIndex = userIndex;
+            writeControllerLog("XInput: controller %d connected", userIndex + 1);
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+
+static long xinputAxisToLegacy(SHORT axis, BOOL invert)
+{
+    long value = axis;
+    if (invert)
+        value = -value;
+
+    long magnitude = value < 0 ? -value : value;
+    const long deadzone = 6553; // 20 percent, matching the original DirectInput setup
+    if (magnitude <= deadzone)
+        return 0;
+    if (magnitude > 32767)
+        magnitude = 32767;
+
+    long range = value < 0 ? 127 : 128;
+    long scaled = (magnitude - deadzone) * range / (32767 - deadzone);
+    return value < 0 ? -scaled : scaled;
+}
+
+
+static BOOL handleXInputStart(BOOL startDown)
+{
+    BOOL justPressed = startDown && !xinputStartWasDown;
+    xinputStartWasDown = startDown;
+    if (!psxRam || !hWndGame || !IsWindow(hWndGame))
+        return FALSE;
+
+    // The PC version pauses with Escape. Only translate Start while a level
+    // is active, so it remains the normal confirm button in front-end menus.
+    BYTE *gd = (BYTE *)gameData;
+    DWORD player = *(DWORD *)0x4b324c;
+    if (!player || gameData->currentLevel <= 2 || gameData->currentLevel >= 100 || gd[0x4f] != 0)
+        return FALSE;
+
+    if (startDown && justPressed)
+    {
+        PostMessageA(hWndGame, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
+        PostMessageA(hWndGame, WM_KEYUP, VK_ESCAPE, (LPARAM)0xc0010001);
+        writeControllerLog("XInput: Start posted Escape for the in-game menu");
+    }
+
+    return startDown;
+}
+
+
+static BOOL readXInputJoystick(long *xAxis, long *yAxis, int *buttons)
+{
+    XINPUT_STATE_BUGS state;
+    if (!readXInputState(&state))
+        return FALSE;
+
+    WORD rawButtons = state.Gamepad.wButtons;
+    xinputStartMenuMode = handleXInputStart((rawButtons & XINPUT_START) != 0);
+    *xAxis = xinputAxisToLegacy(state.Gamepad.sThumbLX, FALSE);
+    *yAxis = xinputAxisToLegacy(state.Gamepad.sThumbLY, TRUE);
+    *buttons = 0;
+
+    // These virtual button indices match the game's default joyMap and the
+    // conventional PlayStation-style layout used by the remaster project.
+    if (rawButtons & XINPUT_Y)               *buttons |= 1 << 0;
+    if (rawButtons & XINPUT_B)               *buttons |= 1 << 1;
+    if (rawButtons & XINPUT_A)               *buttons |= 1 << 2;
+    if (rawButtons & XINPUT_X)               *buttons |= 1 << 3;
+    if (rawButtons & XINPUT_LEFT_SHOULDER)   *buttons |= 1 << 4;
+    if (rawButtons & XINPUT_RIGHT_SHOULDER)  *buttons |= 1 << 5;
+    if (state.Gamepad.bLeftTrigger > 30)     *buttons |= 1 << 6;
+    if (state.Gamepad.bRightTrigger > 30)    *buttons |= 1 << 7;
+    if (rawButtons & XINPUT_RIGHT_THUMB)     *buttons |= 1 << 8;
+    if (rawButtons & XINPUT_START)           *buttons |= 1 << 9;
+    if (rawButtons & XINPUT_LEFT_THUMB)      *buttons |= 1 << 10;
+    if (rawButtons & XINPUT_BACK)            *buttons |= 1 << 11;
+    if (rawButtons & XINPUT_DPAD_UP)         *buttons |= 1 << 12;
+    if (rawButtons & XINPUT_DPAD_DOWN)       *buttons |= 1 << 13;
+    if (rawButtons & XINPUT_DPAD_LEFT)       *buttons |= 1 << 14;
+    if (rawButtons & XINPUT_DPAD_RIGHT)      *buttons |= 1 << 15;
+
+    // The existing game path understands directions as stick axes, so expose
+    // the XInput d-pad through the same path for menus and gameplay.
+    if (rawButtons & (XINPUT_DPAD_LEFT | XINPUT_DPAD_RIGHT))
+    {
+        if ((rawButtons & (XINPUT_DPAD_LEFT | XINPUT_DPAD_RIGHT)) ==
+            (XINPUT_DPAD_LEFT | XINPUT_DPAD_RIGHT))
+            *xAxis = 0;
+        else
+            *xAxis = (rawButtons & XINPUT_DPAD_LEFT) ? -127 : 128;
+    }
+    if (rawButtons & (XINPUT_DPAD_UP | XINPUT_DPAD_DOWN))
+    {
+        if ((rawButtons & (XINPUT_DPAD_UP | XINPUT_DPAD_DOWN)) ==
+            (XINPUT_DPAD_UP | XINPUT_DPAD_DOWN))
+            *yAxis = 0;
+        else
+            *yAxis = (rawButtons & XINPUT_DPAD_UP) ? -127 : 128;
+    }
+
+    config.useJoystick = TRUE;
+    xinputReadLast = TRUE;
+    return TRUE;
+}
 
 
 BOOL CALLBACK EnumDInputDevs(LPCDIDEVICEINSTANCEA lpddi, LPVOID pvRef)
@@ -168,6 +435,13 @@ BOOL ReadJoystick(long *xAxis, long *yAxis, int *buttons)
     *xAxis = 0;
     *yAxis = 0;
     *buttons = 0;
+    xinputReadLast = FALSE;
+    xinputStartMenuMode = FALSE;
+
+    // Prefer a connected XInput controller. If none is connected or the
+    // runtime is unavailable, keep using the original DirectInput path.
+    if (readXInputJoystick(xAxis, yAxis, buttons))
+        return TRUE;
 
     // no joystick -> no input
     if (!joystickDev)
@@ -435,6 +709,20 @@ void FiniDInput(void)
         IDirectInput_Release(dinput);
     dinput = NULL;
 
+    // Release the optional XInput runtime along with DirectInput resources.
+    if (xinputModule)
+    {
+        FreeLibrary(xinputModule);
+        xinputModule = NULL;
+    }
+    xinputGetState = NULL;
+    xinputLoadAttempted = FALSE;
+    xinputUserIndex = -1;
+    xinputProbeFrame = 0;
+    xinputStartWasDown = FALSE;
+    xinputStartMenuMode = FALSE;
+    xinputReadLast = FALSE;
+
     // cleanup COM
     CoUninitialize();
 }
@@ -687,13 +975,21 @@ void MapJoystickInput(void)
         pad1Dst[3] |= 1 << 0; // L2
     if (buttons & (1 << config.joyMap[7])) // camera right
         pad1Dst[3] |= 1 << 1; // R2
-    if (buttons & (1 << config.joyMap[8]))
+    // In a level, XInput Start is routed through Escape; omit its PSX button
+    // bit so the same press cannot toggle the pause menu twice.
+    if ((buttons & (1 << config.joyMap[8])) &&
+        !(xinputStartMenuMode && config.joyMap[8] == 9))
         inButtons |= 1 << 8;
-    if (buttons & (1 << config.joyMap[9]))
+    if ((buttons & (1 << config.joyMap[9])) &&
+        !(xinputStartMenuMode && config.joyMap[9] == 9))
         inButtons |= 1 << 9;
 
     // the left shift by 2 is odd
     pad1Dst[2] = ((inButtons >> 8) & 0x0f) << 2;
+    // XInput Back/Select is hardwired to the PSX Select input, matching the
+    // keyboard's Tab-to-Select mapping.
+    if (xinputReadLast && (buttons & (1 << 11)))
+        pad1Dst[2] |= 1 << 0;
 
     // map axes to arrow buttons
     if ((BYTE)inYAxis < 16)

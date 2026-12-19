@@ -22,10 +22,78 @@ static const char *checkArgPrefix(const char *arg, const char *prefix)
 }
 
 
+/// <summary>
+/// Reads the current resolution of the primary display.
+/// </summary>
+static bool getPrimaryResolution(int &width, int &height)
+{
+    DEVMODEA mode = { 0 };
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &mode))
+        return false;
+
+    if (mode.dmPelsWidth < 320 || mode.dmPelsWidth > 7680 ||
+        mode.dmPelsHeight < 240 || mode.dmPelsHeight > 4320)
+    {
+        return false;
+    }
+
+    width = static_cast<int>(mode.dmPelsWidth);
+    height = static_cast<int>(mode.dmPelsHeight);
+    return true;
+}
+
+
+/// <summary>
+/// Parses a resolution in WIDTHxHEIGHT form, or "auto" for the primary display.
+/// </summary>
+static bool parseResolution(const char *value, int &width, int &height)
+{
+    if (!value || !*value)
+        return false;
+
+    if (_stricmp(value, "auto") == 0)
+    {
+        if (getPrimaryResolution(width, height))
+            return true;
+
+        width = 1024;
+        height = 768;
+        return true;
+    }
+
+    char *separator;
+    long parsedWidth = strtol(value, &separator, 10);
+    if (separator == value || (*separator != 'x' && *separator != 'X'))
+        return false;
+
+    const char *heightText = separator + 1;
+    char *end;
+    long parsedHeight = strtol(heightText, &end, 10);
+    if (end == heightText || *end != '\0')
+        return false;
+
+    // Keep requests within dimensions the 32-bit game can reasonably use.
+    if (parsedWidth < 320 || parsedWidth > 7680 ||
+        parsedHeight < 240 || parsedHeight > 4320)
+    {
+        return false;
+    }
+
+    width = static_cast<int>(parsedWidth);
+    height = static_cast<int>(parsedHeight);
+    return true;
+}
+
+
 Launcher::Launcher() :
-    cmdline(" /b00 /win /x1024 /y768 /opengl"),
+    cmdline(" /b00 /opengl"),
+    resolutionWidth(1024),
+    resolutionHeight(768),
+    fullscreen(false),
     pause(false)
 {
+    getPrimaryResolution(resolutionWidth, resolutionHeight);
 }
 
 
@@ -36,6 +104,9 @@ void Launcher::showUsage()
     puts("    /exe:<exe path>     Set path to game to launch");
     puts("    /cwd:<work dir>     Set game working directory");
     puts("    /cmdline:<cmdline>  Specify command line for the game");
+    puts("    /resolution:WxH|auto Set render resolution (auto uses primary display)");
+    puts("    /fullscreen         Start the game fullscreen (default: windowed)");
+    puts("    /windowed           Start the game in a window");
     puts("    /dll:<dll path>     Set path to the DLL to inject");
     puts("    /pause              Pause before DLL injection");
 }
@@ -75,6 +146,30 @@ std::optional<int> Launcher::parseArgs(std::vector<const char *> &&args)
             continue;
         }
 
+        if (const char *val = checkArgPrefix(arg, "/resolution:"))
+        {
+            if (!parseResolution(val, resolutionWidth, resolutionHeight))
+            {
+                fprintf(stderr,
+                    "Invalid resolution '%s' (use WIDTHxHEIGHT, from 320x240 to 7680x4320)\n",
+                    val);
+                return 1;
+            }
+            continue;
+        }
+
+        if (!strcmp(arg, "/fullscreen"))
+        {
+            fullscreen = true;
+            continue;
+        }
+
+        if (!strcmp(arg, "/windowed"))
+        {
+            fullscreen = false;
+            continue;
+        }
+
         if (const char *val = checkArgPrefix(arg, "/dll:"))
         {
             dllPath = val;
@@ -97,18 +192,31 @@ std::optional<int> Launcher::parseArgs(std::vector<const char *> &&args)
 
 bool Launcher::launchGame(PROCESS_INFORMATION &procInfo) const
 {
+    // The fullscreen launcher mode uses the game's windowed renderer path.
+    // The injected DLL turns that window into a borderless primary-monitor
+    // window, avoiding the game's fullscreen focus/minimize behavior.
+    std::string gameCmdline = cmdline + " /win /x" +
+        std::to_string(resolutionWidth) + " /y" +
+        std::to_string(resolutionHeight);
+
     puts("About to create game process");
     printf("  path: %s\n", exePath.c_str());
     printf("   cwd: %s\n", cwdPath.c_str());
-    printf("  args: %s\n", cmdline.c_str());
+    printf("  args: %s\n", gameCmdline.c_str());
 
     STARTUPINFO startInfo = { 0 };
     startInfo.cb = sizeof startInfo;
 
+    if (fullscreen && !SetEnvironmentVariableA("BBLIT_BORDERLESS", "1"))
+    {
+        fputs("Unable to set borderless fullscreen launch mode\n", stderr);
+        return false;
+    }
+
     // start the game!
     BOOL res = CreateProcessA(
         exePath.c_str(),
-        const_cast<char *>(cmdline.c_str()),
+        const_cast<char *>(gameCmdline.c_str()),
         nullptr,
         nullptr,
         FALSE,
@@ -118,8 +226,16 @@ bool Launcher::launchGame(PROCESS_INFORMATION &procInfo) const
         &startInfo,
         &procInfo
     );
+
+    DWORD createError = res ? ERROR_SUCCESS : GetLastError();
+    if (fullscreen)
+        SetEnvironmentVariableA("BBLIT_BORDERLESS", nullptr);
+
     if (!res)
+    {
+        SetLastError(createError);
         return false;
+    }
 
     printf("Success! PID: %u\n", procInfo.dwProcessId);
 

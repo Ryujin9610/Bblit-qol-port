@@ -121,6 +121,17 @@ joystick map (entries are joystick buttons):
 | 8     | unknown      |
 | 9     | unknown      |
 
+For XInput controllers, the DLL presents buttons to this map using these
+virtual indices: 0 Y, 1 B, 2 A, 3 X, 4 left shoulder, 5 right shoulder, 6 left
+trigger, 7 right trigger, 8 right-stick click, 9 Start, 10 left-stick click,
+11 Back, and 12–15 D-pad up, down, left, and right. The default map uses the
+first ten indices. The left stick supplies the analog axes, and the D-pad also
+supplies digital directions through those axes. While a level is active,
+XInput Start posts Escape on its press edge to open or close the pause menu
+and its duplicate PSX button bit is suppressed. In front-end menus, Start
+remains the confirm button. XInput Back/Select sets the PSX Select bit (the
+keyboard's default Tab mapping).
+
 keyboard map (entries are scancodes):
 
 | index | usage         |

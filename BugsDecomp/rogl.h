@@ -23,3 +23,8 @@ PATCH_CODE(0x40e0b0, 0x40e050, TestGL);
 /// </summary>
 EXTERN_C void UnloadGL(void);
 PATCH_CODE(0x40e210, 0x40e1b0, UnloadGL);
+
+/// <summary>
+/// Intercepts dynamic OpenGL function lookups for the color correction hook.
+/// </summary>
+EXTERN_C BOOL InstallGLColorHooks(void);

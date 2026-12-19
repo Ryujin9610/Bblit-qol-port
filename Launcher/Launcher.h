@@ -61,8 +61,13 @@ private:
     std::string cwdPath;
     // command line for game process
     std::string cmdline;
+    // requested game render resolution
+    int resolutionWidth;
+    int resolutionHeight;
     // path to the injected DLL
     std::string dllPath;
+    // whether to request fullscreen mode
+    bool fullscreen;
     // whether to pause before DLL injection
     bool pause;
 };

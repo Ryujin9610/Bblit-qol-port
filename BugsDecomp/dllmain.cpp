@@ -2,10 +2,12 @@
 #include "stdafx.h"
 #include "GameVersion.h"
 #include "CodePatch.h"
+#include "windowfix.h"
+#include "rogl.h"
 
 
 BOOL APIENTRY DllMain(
-    HMODULE,
+    HMODULE module,
     DWORD ulReason,
     LPVOID
 )
@@ -21,6 +23,9 @@ BOOL APIENTRY DllMain(
         // apply code patches; abort DLL load if any fail
         if (!CodePatch::applyAll())
             return FALSE;
+
+        WindowFixInit(module);
+        InstallGLColorHooks();
         break;
 
     case DLL_THREAD_ATTACH:

@@ -66,6 +66,9 @@
     <ClCompile Include="dbg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="windowfix.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="stdafx.h">
@@ -126,6 +129,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="enhancements.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="windowfix.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

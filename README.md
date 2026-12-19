@@ -18,9 +18,15 @@ OpenGL transparency is still being investigated. This fork does not yet recreate
 
 ## Supported game versions
 
-The base decompilation supports these PC executable versions:
+This fork has been tested with the installed PC game reporting file version 1.0:
 
-- Version 1.0 - Bugs.exe MD5: 59731F0354F8A66E63502BD3B521BD82
+- Version 1.0 - Bugs.exe MD5: 57FFBFA2A389985341324B12BC199D17
+
+## Not supported / not tested game versions
+
+The base decompilation includes a version 1.6 code path, but this fork has not
+been tested with it. Treat version 1.6 as unverified:
+
 - Version 1.6 - Bugs.exe MD5: 121DB63D76ED5077D69837B111163CAC
 
 ## Build

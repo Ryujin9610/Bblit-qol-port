@@ -2,7 +2,9 @@
 
 A quality-of-life fork of [BugsDecomp](https://github.com/quantumdude836/BugsDecomp), the DLL-based decompilation project for Behaviour Interactive's Windows game Bugs Bunny: Lost in Time (BBLiT). This fork focuses on making the original PC release easier to use on modern displays and with current controllers.
 
-The project patches the running game through an injected DLL. You need the original PC game installed; this repository does not include the game executable or assets.
+**Disclaimer:** This project modifies the original PC game at runtime by injecting a DLL. It requires the original PC game; the game executable and assets are not included here.
+
+**Warning:** This project was made with AI assistance. Review and verify the code before use.
 
 ## What this fork adds
 

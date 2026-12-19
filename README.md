@@ -22,10 +22,11 @@ This fork has been tested with the installed PC game reporting file version 1.0:
 
 - Version 1.0 - Bugs.exe MD5: 57FFBFA2A389985341324B12BC199D17
 
-## Not supported / not tested game versions
+## Game versions with untested fork changes
 
-The base decompilation includes a version 1.6 code path, but this fork has not
-been tested with it. Treat version 1.6 as unverified:
+The base decompilation supports the original version 1.6 game. The QoL changes
+added by this fork have not been tested with version 1.6, so their compatibility
+is unverified:
 
 - Version 1.6 - Bugs.exe MD5: 121DB63D76ED5077D69837B111163CAC
 

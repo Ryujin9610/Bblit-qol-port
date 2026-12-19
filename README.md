@@ -1,76 +1,77 @@
+# Bugs Bunny: Lost in Time - QoL Port
 
-Decompilation project for the PC game "Bugs Bunny: Lost in Time!" (aka BBLiT)
-by Behaviour Interactive. Specifically, it supports the two known versions:
+A quality-of-life fork of [BugsDecomp](https://github.com/quantumdude836/BugsDecomp), the DLL-based decompilation project for Behaviour Interactive's Windows game Bugs Bunny: Lost in Time (BBLiT). This fork focuses on making the original PC release easier to use on modern displays and with current controllers.
 
-- 1.0 (Bugs.exe MD5 = 59731F0354F8A66E63502BD3B521BD82)
-- 1.6 (Bugs.exe MD5 = 121DB63D76ED5077D69837B111163CAC)
+**Disclaimer:** This project modifies the original PC game at runtime by injecting a DLL. It requires the original PC game; the game executable and assets are not included here.
 
-The decompiled code is built into a DLL; a custom launcher starts the game and
-injects the DLL into the game's process, allowing the decompiled functions to be
-patched over their original versions without modifying the binary on disk.
+**Warning:** This project was made with AI assistance. Review and verify the code before use.
 
-# Solution Layout
+## What this fork adds
 
-The VS solution consists of the following projects:
+- **Higher-resolution launches:** choose a resolution or use the primary display's current size.
+- **Borderless fullscreen and focus handling:** keeps the game on the primary display and prevents window focus changes, Alt+Tab, or background window requests from leaving it minimized or covering other apps.
+- **XInput controller support:** uses a connected Xbox-compatible controller, with the original DirectInput path retained as a fallback. The left stick and D-pad work for movement and menus. Start opens and closes the in-game pause menu; in front-end menus it confirms. Back/Select maps to the game's Select input, the same action as keyboard Tab.
+- **OpenGL adjustments:** requests a 24-bit RGB color buffer and 24-bit depth buffer, with a 16/16 fallback. The driver-selected pixel format is logged. Float vertex RGB is scaled by 1.8 for brighter colors; alpha is left unchanged.
+- **Diagnostic logging:** records launcher and window setup, controller detection, the OpenGL pixel format, and whether the color correction hooks ran.
 
-- [BugsDecomp](#bugsdecomp) - DLL containing decompiled code
-- [Launcher](#launcher) - CLI game launcher
+OpenGL transparency is still being investigated. This fork does not yet recreate the PS1 blend modes per texture, so some transparent surfaces can look different from the software renderer. The original renderer can also constrain the image aspect ratio; higher render resolutions do not add widescreen correction.
 
-## BugsDecomp
+## Supported game versions
 
-DLL project which contains all the decompiled code for the game. Will attempt to
-detect the version of the game, allowing it to be used in both the 1.0 and 1.6
-versions.
+This fork has been tested with the installed PC game reporting file version 1.0:
 
-In order to register functions to be patched, the header file `CodePatch.h`
-provides the macros `PATCH_CODE_1_0` and `PATCH_CODE_1_6` to register patches
-for version 1.0 and 1.6, respectively. These macros MUST be used at the global
-scope to be registered/applied properly! For convenience, there's also a
-`PATCH_CODE` macro for registering the same function for both versions (but with
-potentially different addresses).
+- Version 1.0 - Bugs.exe MD5: 57FFBFA2A389985341324B12BC199D17
 
-Decompiled functions do not follow any sort of strict naming conventions, as
-there's no knowledge of the original function names (other than a macro or
-inline function named `getMem`). That being said, the following are used as
-guidelines:
+## Game versions with untested fork changes
 
-- Names specific to a version should be suffixed with `_major_minor` (e.g.
-`_1_6`)
-- Names that clash with existing declarations (such as C runtime functions)
-should be suffixed with `_bugs`
+The base decompilation supports the original version 1.6 game. The QoL changes
+added by this fork have not been tested with version 1.6, so their compatibility
+is unverified:
 
-When decompiling code, any references to C runtime functions that use or modify
-global state MUST refer to the existing versions in the game! This is to ensure
-the global state is kept consistent between old and new code.
+- Version 1.6 - Bugs.exe MD5: 121DB63D76ED5077D69837B111163CAC
 
-## Launcher
+## Build
 
-A simple command-line utility for starting the game and injecting the
-decompilation DLL.
+Build on Windows with Visual Studio 2022 Build Tools, the MSVC v143 toolset, and a Windows SDK. Open BugsDecomp.sln, select the Release configuration and x86 platform, then build the solution. The launcher and injected DLL are written to the Release folder.
 
-Launcher options:
+From a Developer Command Prompt, the same configuration can be built with:
 
-- `/help` - shows launcher help and exits
-- `/exe:<exe path>` - sets the path to the game to launch
-- `/cwd:<work dir>` - sets the working directory for the game
-- `/cmdline:<cmdline>` - specifies command line for the game
-- `/dll:<dll path>` - set path to the DLL to inject
-- `/pause` - pauses launcher before DLL injection
+    MSBuild BugsDecomp.sln /p:Configuration=Release /p:Platform=x86
 
-Currently, the `/exe:` and `/cwd:` options are required; in the future, the
-launcher will have the ability to check the registry for an installed copy of
-BBLiT to set up defaults.
+## Run
 
-The default command line is `/b00 /win /x1024 /y768 /opengl`, which starts the
-game in windowed mode, 1024x768, with the OpenGL renderer. More information
-about game options can be found [here](doc/internals.md#launch-options).
+The launcher needs paths to the game executable, its working directory, and BugsDecomp.dll. For example:
 
-The `/dll:` option is required; while the launcher could be coded to launch the
-game without DLL injection, it'd be just as easy to use the vanilla launcher.
+    Launcher.exe /exe:"C:\Games\BBLiT\BIN\bugs.exe" /cwd:"C:\Games\BBLiT\BIN" /dll:"C:\Bblit-qol-port\Release\BugsDecomp.dll" /resolution:auto /fullscreen
 
-The `/pause` option allows a debugger to be attached to the game process before
-any code is run (including the DLL's attach code).
+The default game arguments are `/b00 /opengl`, which select the OpenGL renderer and start at the front end. Use `/cmdline:<arguments>` to pass different game options. See [doc/internals.md](doc/internals.md) for the game's launch options and other reverse-engineering notes.
 
-NOTE: because the launcher is a DLL injector, it may be incorrectly flagged as a
-virus by your AntiVirus. If so, you will need to add the launcher to its list of
-exclusions.
+### Launcher options
+
+| Option | Purpose |
+| --- | --- |
+| `/exe:<path>` | Game executable path (required) |
+| `/cwd:<path>` | Game working directory (required) |
+| `/dll:<path>` | Injected DLL path (required) |
+| `/resolution:auto` | Use the primary display's current resolution |
+| `/resolution:<width>x<height>` | Set a resolution from 320x240 through 7680x4320 |
+| `/fullscreen` | Start borderless fullscreen on the primary display |
+| `/windowed` | Start in a regular window (default) |
+| `/cmdline:<arguments>` | Override the game's default command line |
+| `/pause` | Pause before DLL injection |
+| `/help` | Show launcher options |
+
+## Logs
+
+Logs are written beside the launcher or DLL:
+
+- Launcher.log - launch arguments, process startup, and injection errors
+- WindowFix.log - monitor selection and window-hook activity
+- Controller.log - XInput runtime and controller connection status
+- Renderer.log - OpenGL pixel format and color correction hook status
+
+## About the decompilation
+
+This fork builds on [BugsDecomp](https://github.com/quantumdude836/BugsDecomp). The BugsDecomp project provides the decompiled game functions and patches them into the original process at runtime. The solution contains the BugsDecomp DLL and the launcher.
+
+Version-specific patches are registered with `PATCH_CODE_1_0` and `PATCH_CODE_1_6` in `CodePatch.h`. Use the existing game runtime implementations when decompiled code calls C runtime functions that read or modify global state, so the game's shared state stays consistent.
